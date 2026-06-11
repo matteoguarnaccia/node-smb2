@@ -14,8 +14,27 @@ enum AvId {
   MsvAvTimestamp = 0x0007,
   MsvAvRestrictions = 0x0008,
   MsvAvTargetName = 0x0009,
-  MsvAvChannelBindings = 0x000A
+  MsvAvChannelBindings = 0x000a,
 }
+
+export interface ChallengeMessage {
+  negotiateFlags: number;
+  serverChallenge: Buffer;
+  targetInfo: Buffer;
+  targetName: string;
+}
+
+export interface AuthenticationMessage {
+  buffer: Buffer;
+  sessionKey?: Buffer;
+}
+
+const supportedNtlmFlags =
+  NegotiateFlag.UnicodeEncoding |
+  NegotiateFlag.NTLMSessionSecurity |
+  NegotiateFlag.AlwaysSign |
+  NegotiateFlag.ExtendedSessionSecurity |
+  NegotiateFlag.TargetInfo;
 
 // Check if we should use NTLMv1
 const isNTLMv1 = (negotiateFlags: number): boolean => {
@@ -23,33 +42,39 @@ const isNTLMv1 = (negotiateFlags: number): boolean => {
 };
 
 // Create NTLM v1 response
-const createNTLMv1Response = (ntHash: Buffer, serverChallenge: Buffer): Buffer => {
+const createNTLMv1Response = (
+  ntHash: Buffer,
+  serverChallenge: Buffer,
+): Buffer => {
   return createResponse(ntHash, serverChallenge);
 };
 
 // Create LM v1 response
-const createLMv1Response = (password: string, serverChallenge: Buffer): Buffer => {
+const createLMv1Response = (
+  password: string,
+  serverChallenge: Buffer,
+): Buffer => {
   const lmHash = createLmHash(password);
   return createResponse(lmHash, serverChallenge);
 };
 
 const createTargetInfo = (hostname: string, domain: string): Buffer => {
   // Calculate required buffer size
-  const hostnameLength = Buffer.byteLength(hostname, 'utf16le');
-  const domainLength = Buffer.byteLength(domain, 'utf16le');
+  const hostnameLength = Buffer.byteLength(hostname, "utf16le");
+  const domainLength = Buffer.byteLength(domain, "utf16le");
   // 4 bytes for each AvId+AvLen pair, plus string lengths, plus 4 bytes for EOL
-  const bufferSize = (4 + hostnameLength) + (4 + domainLength) + 4;
+  const bufferSize = 4 + hostnameLength + (4 + domainLength) + 4;
   const buffer = Buffer.alloc(bufferSize);
   let offset = 0;
   // Add computer name
   buffer.writeUInt16LE(AvId.MsvAvNbComputerName, offset);
   buffer.writeUInt16LE(hostnameLength, offset + 2);
-  buffer.write(hostname, offset + 4, hostnameLength, 'utf16le');
+  buffer.write(hostname, offset + 4, hostnameLength, "utf16le");
   offset += 4 + hostnameLength;
   // Add domain name
   buffer.writeUInt16LE(AvId.MsvAvNbDomainName, offset);
   buffer.writeUInt16LE(domainLength, offset + 2);
-  buffer.write(domain, offset + 4, domainLength, 'utf16le');
+  buffer.write(domain, offset + 4, domainLength, "utf16le");
   offset += 4 + domainLength;
   // Add terminator (MsvAvEOL)
   buffer.writeUInt16LE(AvId.MsvAvEOL, offset);
@@ -57,7 +82,11 @@ const createTargetInfo = (hostname: string, domain: string): Buffer => {
   return buffer;
 };
 
-export const encodeNegotiationMessage = (h: string, d: string, forceNtlmVersion?: 'v1' | 'v2') => {
+export const encodeNegotiationMessage = (
+  h: string,
+  d: string,
+  forceNtlmVersion?: "v1" | "v2",
+) => {
   const hostname = h.toUpperCase();
   const domain = d.toUpperCase();
 
@@ -76,17 +105,20 @@ export const encodeNegotiationMessage = (h: string, d: string, forceNtlmVersion?
   offset += 4;
 
   // Base negotiate flags common to both versions
-  let negotiateFlags = NegotiateFlag.UnicodeEncoding |
-                      NegotiateFlag.NTLMSessionSecurity |
-                      NegotiateFlag.AlwaysSign;
+  let negotiateFlags =
+    NegotiateFlag.UnicodeEncoding |
+    NegotiateFlag.NTLMSessionSecurity |
+    NegotiateFlag.AlwaysSign;
   // Add version-specific flags
-  if (forceNtlmVersion === 'v2' || (!forceNtlmVersion && process.env.NODE_SMB2_DEFAULT_NTLM !== 'v1')) {
+  if (
+    forceNtlmVersion === "v2" ||
+    (!forceNtlmVersion && process.env.NODE_SMB2_DEFAULT_NTLM !== "v1")
+  ) {
     // NTLMv2 flags - more secure
-    negotiateFlags |= NegotiateFlag.ExtendedSessionSecurity |
-                     NegotiateFlag.TargetInfo |
-                     NegotiateFlag.Version;
+    negotiateFlags |=
+      NegotiateFlag.ExtendedSessionSecurity | NegotiateFlag.TargetInfo;
   }
-  buffer.writeUInt32LE(negotiateFlags, offset);
+  buffer.writeUInt32LE(negotiateFlags >>> 0, offset);
   offset += 4;
 
   buffer.writeUInt16LE(domainLength, offset);
@@ -116,10 +148,8 @@ export const decodeNegotiationMessage = (buffer: Buffer) => {
   let offset = 0;
 
   const protocol = buffer.slice(0, 7).toString("ascii");
-  if (
-    protocol !== "NTLMSSP" ||
-    buffer.readInt8(7) !== 0x00
-  ) throw new Error("ntlmssp_header_not_found");
+  if (protocol !== "NTLMSSP" || buffer.readInt8(7) !== 0x00)
+    throw new Error("ntlmssp_header_not_found");
   offset += 8;
 
   const type = buffer.readUInt32LE(offset);
@@ -143,13 +173,17 @@ export const decodeNegotiationMessage = (buffer: Buffer) => {
   const hostnameOffset = buffer.readUInt32LE(offset);
   offset += 4;
 
-  const domain = buffer.slice(domainOffset, domainOffset + domainLength).toString("ascii");
-  const hostname = buffer.slice(hostnameOffset, hostnameOffset + hostnameLength).toString("ascii");
+  const domain = buffer
+    .slice(domainOffset, domainOffset + domainLength)
+    .toString("ascii");
+  const hostname = buffer
+    .slice(hostnameOffset, hostnameOffset + hostnameLength)
+    .toString("ascii");
 
   return {
     negotiateFlags,
     domain,
-    hostname
+    hostname,
   };
 };
 
@@ -186,14 +220,12 @@ export const encodeChallengeMessage = (negotiateFlags: number) => {
   return buffer;
 };
 
-export const decodeChallengeMessage = (buffer: Buffer) => {
+export const decodeChallengeMessage = (buffer: Buffer): ChallengeMessage => {
   let offset = 0;
 
   const protocol = buffer.slice(0, 7).toString("ascii");
-  if (
-    protocol !== "NTLMSSP" ||
-    buffer.readInt8(7) !== 0x00
-  ) throw new Error("ntlmssp_header_not_found");
+  if (protocol !== "NTLMSSP" || buffer.readInt8(7) !== 0x00)
+    throw new Error("ntlmssp_header_not_found");
   offset += 8;
 
   const type = buffer.readUInt32LE(offset);
@@ -217,27 +249,60 @@ export const decodeChallengeMessage = (buffer: Buffer) => {
 
   offset += 8; // Reserved
 
-  return serverChallenge;
+  let targetInfo = Buffer.alloc(0);
+  if (buffer.length >= offset + 8) {
+    const targetInfoLength = buffer.readUInt16LE(offset);
+    offset += 2;
+    offset += 2; // targetInfoMaxLength
+    const targetInfoOffset = buffer.readUInt32LE(offset);
+    offset += 4;
+    if (
+      targetInfoLength > 0 &&
+      targetInfoOffset + targetInfoLength <= buffer.length
+    ) {
+      targetInfo = buffer.slice(
+        targetInfoOffset,
+        targetInfoOffset + targetInfoLength,
+      );
+    }
+  }
+
+  const targetName =
+    targetNameLength > 0 && targetNameOffset + targetNameLength <= buffer.length
+      ? buffer
+          .slice(targetNameOffset, targetNameOffset + targetNameLength)
+          .toString("ucs2")
+      : "";
+
+  return {
+    negotiateFlags,
+    serverChallenge,
+    targetInfo,
+    targetName,
+  };
 };
 
-export const encodeAuthenticationMessage = (
+export const createAuthenticationMessage = (
   username: string,
   h: string,
   d: string,
   serverChallenge: Buffer,
   password: string,
   negotiateFlags: number = 0,
-  forceNtlmVersion?: 'v1' | 'v2'
+  forceNtlmVersion?: "v1" | "v2",
+  challengeTargetInfo?: Buffer,
 ) => {
   const hostname = h.toUpperCase();
   const domain = d.toUpperCase();
   const ntHash = createNtHash(password);
   let ntResponse: Buffer;
   let lmResponse: Buffer;
+  let sessionKey: Buffer | undefined;
   // Determine which NTLM version to use
-  const useV1 = forceNtlmVersion === 'v1' ||
-               (isNTLMv1(negotiateFlags) && forceNtlmVersion !== 'v2') ||
-               (process.env.NODE_SMB2_DEFAULT_NTLM === 'v1' && !forceNtlmVersion);
+  const useV1 =
+    forceNtlmVersion === "v1" ||
+    (isNTLMv1(negotiateFlags) && forceNtlmVersion !== "v2") ||
+    (process.env.NODE_SMB2_DEFAULT_NTLM === "v1" && !forceNtlmVersion);
   if (useV1) {
     // NTLMv1 mode (simpler, more compatible)
     console.log("Using NTLMv1 authentication");
@@ -261,11 +326,29 @@ export const encodeAuthenticationMessage = (
       const timestamp = Buffer.alloc(8);
       const now = new Date().getTime() + 11644473600000; // Convert to Windows file time
       timestamp.writeBigUInt64LE(BigInt(now * 10000));
-      const targetInfo = createTargetInfo(hostname, domain);
-      ntResponse = createNtlmV2Response(ntlmv2Hash, serverChallenge, clientChallenge, timestamp, targetInfo);
-      lmResponse = createLMv2Response(ntlmv2Hash, serverChallenge, clientChallenge);
+      const targetInfo =
+        challengeTargetInfo && challengeTargetInfo.length > 0
+          ? challengeTargetInfo
+          : createTargetInfo(hostname, domain);
+      const ntlmV2Response = createNtlmV2Response(
+        ntlmv2Hash,
+        serverChallenge,
+        clientChallenge,
+        timestamp,
+        targetInfo,
+      );
+      ntResponse = ntlmV2Response.response;
+      sessionKey = ntlmV2Response.sessionBaseKey;
+      lmResponse = createLMv2Response(
+        ntlmv2Hash,
+        serverChallenge,
+        clientChallenge,
+      );
     } catch (err) {
-      console.error("Error creating NTLMv2 response, falling back to NTLMv1:", err);
+      console.error(
+        "Error creating NTLMv2 response, falling back to NTLMv1:",
+        err,
+      );
       // Fall back to NTLMv1 if NTLMv2 creation fails
       const lmHash = Buffer.alloc(21);
       createLmHash(password).copy(lmHash);
@@ -343,7 +426,8 @@ export const encodeAuthenticationMessage = (
   buffer.writeUInt32LE(0, offset);
   offset += 4;
 
-  buffer.writeUInt32LE(negotiateFlags, offset);
+  const authenticationFlags = (negotiateFlags & supportedNtlmFlags) >>> 0;
+  buffer.writeUInt32LE(authenticationFlags, offset);
   offset += 4;
 
   // Write domain, username, hostname and responses
@@ -354,12 +438,41 @@ export const encodeAuthenticationMessage = (
   lmResponse.copy(buffer, lmResponseOffset, 0, lmResponseLength);
   ntResponse.copy(buffer, ntResponseOffset, 0, ntResponseLength);
 
-  return buffer;
+  return {
+    buffer,
+    sessionKey,
+  };
+};
+
+export const encodeAuthenticationMessage = (
+  username: string,
+  h: string,
+  d: string,
+  serverChallenge: Buffer,
+  password: string,
+  negotiateFlags: number = 0,
+  forceNtlmVersion?: "v1" | "v2",
+  challengeTargetInfo?: Buffer,
+) => {
+  return createAuthenticationMessage(
+    username,
+    h,
+    d,
+    serverChallenge,
+    password,
+    negotiateFlags,
+    forceNtlmVersion,
+    challengeTargetInfo,
+  ).buffer;
 };
 
 // Helper for creating LMv2 response (simplified for compatibility)
-const createLMv2Response = (ntlmv2Hash: Buffer, serverChallenge: Buffer, clientChallenge: Buffer): Buffer => {
-  const hmac = crypto.createHmac('md5', ntlmv2Hash);
+const createLMv2Response = (
+  ntlmv2Hash: Buffer,
+  serverChallenge: Buffer,
+  clientChallenge: Buffer,
+): Buffer => {
+  const hmac = crypto.createHmac("md5", ntlmv2Hash);
   hmac.update(Buffer.concat([serverChallenge, clientChallenge]));
   return Buffer.concat([hmac.digest(), clientChallenge]);
 };
@@ -422,10 +535,8 @@ const binaryArray2bytes = (array: number[]): Buffer => {
   for (let i = 0; i < array.length; i += 8) {
     if (i + 7 > array.length) break;
 
-    const binString1 =
-      `${array[i]}${array[i + 1]}${array[i + 2]}${array[i + 3]}`;
-    const binString2 =
-      `${array[i + 4]}${array[i + 5]}${array[i + 6]}${array[i + 7]}`;
+    const binString1 = `${array[i]}${array[i + 1]}${array[i + 2]}${array[i + 3]}`;
+    const binString2 = `${array[i + 4]}${array[i + 5]}${array[i + 6]}${array[i + 7]}`;
     const hexchar1 = binary2hex[binString1];
     const hexchar2 = binary2hex[binString2];
 
@@ -473,7 +584,10 @@ const createLmHash = (p: string): Buffer => {
   const firstPartEncrypted = encrypt(firstPart);
   const secondPartEncrypted = encrypt(secondPart);
 
-  return Buffer.concat([new Uint8Array(firstPartEncrypted), new Uint8Array(secondPartEncrypted)]);
+  return Buffer.concat([
+    new Uint8Array(firstPartEncrypted),
+    new Uint8Array(secondPartEncrypted),
+  ]);
 };
 
 const createNtHash = (password: string): Buffer => {
@@ -483,27 +597,48 @@ const createNtHash = (password: string): Buffer => {
   return Buffer.from(md4.digest());
 };
 
-const createNtlmV2Hash = (username: string, domain: string, ntHash: Buffer): Buffer => {
+const createNtlmV2Hash = (
+  username: string,
+  domain: string,
+  ntHash: Buffer,
+): Buffer => {
   // Per MS-NLMP spec: username should be uppercase, domain should be original case
-  const identity = Buffer.from(username.toUpperCase() + domain, 'ucs2');
-  const hmac = crypto.createHmac('md5', ntHash);
+  const identity = Buffer.from(username.toUpperCase() + domain, "ucs2");
+  const hmac = crypto.createHmac("md5", ntHash);
   return hmac.update(identity).digest();
 };
 
-const createNtlmV2Response = (ntlmv2Hash: Buffer, serverChallenge: Buffer, clientChallenge: Buffer, timestamp: Buffer, targetInfo: Buffer): Buffer => {
+const createNtlmV2Response = (
+  ntlmv2Hash: Buffer,
+  serverChallenge: Buffer,
+  clientChallenge: Buffer,
+  timestamp: Buffer,
+  targetInfo: Buffer,
+): {
+  response: Buffer;
+  sessionBaseKey: Buffer;
+} => {
   const temp = Buffer.concat([
     Buffer.from([0x01, 0x01]), // Signature for NTLMv2
     Buffer.from([0x00, 0x00, 0x00, 0x00, 0x00, 0x00]), // Reserved
     timestamp,
     clientChallenge,
     Buffer.from([0x00, 0x00, 0x00, 0x00]), // Reserved
-    targetInfo
+    targetInfo,
   ]);
 
-  const hmac = crypto.createHmac('md5', ntlmv2Hash);
+  const hmac = crypto.createHmac("md5", ntlmv2Hash);
   hmac.update(serverChallenge);
   hmac.update(temp);
-  return Buffer.concat([hmac.digest(), temp]);
+  const ntProof = hmac.digest();
+  const sessionBaseKey = crypto
+    .createHmac("md5", ntlmv2Hash)
+    .update(ntProof)
+    .digest();
+  return {
+    response: Buffer.concat([ntProof, temp]),
+    sessionBaseKey,
+  };
 };
 
 const createResponse = (hash: Buffer, nonce: Buffer) => {

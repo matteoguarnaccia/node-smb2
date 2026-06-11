@@ -17,13 +17,19 @@ export interface AuthenticateOptions {
    * - 'v2': Force NTLMv2 (more secure, less compatible with some servers)
    * - undefined: Auto-detect based on server response (default)
    */
-  forceNtlmVersion?: 'v1' | 'v2';
+  forceNtlmVersion?: "v1" | "v2";
 }
 
 interface Session {
-  on(event: "authenticate" | "logoff", callback: (session: Session) => void): this;
+  on(
+    event: "authenticate" | "logoff",
+    callback: (session: Session) => void,
+  ): this;
 
-  once(event: "authenticate" | "logoff", callback: (session: Session) => void): this;
+  once(
+    event: "authenticate" | "logoff",
+    callback: (session: Session) => void,
+  ): this;
 }
 
 class Session extends EventEmitter {
@@ -32,9 +38,7 @@ class Session extends EventEmitter {
 
   connectedTrees: Tree[] = [];
 
-  constructor(
-    public client: Client
-  ) {
+  constructor(public client: Client) {
     super();
   }
 
@@ -47,19 +51,22 @@ class Session extends EventEmitter {
   }
 
   createRequest(header: Header = {}, body: any = {}) {
-    return this.client.createRequest({
-      sessionId: this._id,
-      ...header
-    }, body);
+    return this.client.createRequest(
+      {
+        sessionId: this._id,
+        ...header,
+      },
+      body,
+    );
   }
 
   async request(header: Header = {}, body: any = {}) {
     return await this.client.request(
       {
         sessionId: this._id,
-        ...header
+        ...header,
       },
-      body
+      body,
     );
   }
 
@@ -67,47 +74,61 @@ class Session extends EventEmitter {
     if (this.authenticated) return;
 
     try {
-      await this.request({
-        type: PacketType.Negotiate
-      }, {
-        dialects: [
-          Dialect.Smb202,
-          Dialect.Smb210
-        ],
-        clientGuid: generateGuid(),
-      });
+      await this.request(
+        {
+          type: PacketType.Negotiate,
+        },
+        {
+          dialects: [Dialect.Smb202, Dialect.Smb210],
+          clientGuid: generateGuid(),
+        },
+      );
 
       // Initial negotiation includes forceNtlmVersion if specified
       const sessionSetupResponse = await this.request(
         { type: PacketType.SessionSetup },
-        { buffer: ntlmUtil.encodeNegotiationMessage(this.client.host, options.domain, options.forceNtlmVersion) }
+        {
+          buffer: ntlmUtil.encodeNegotiationMessage(
+            this.client.host,
+            options.domain,
+            options.forceNtlmVersion,
+          ),
+        },
       );
       this._id = sessionSetupResponse.header.sessionId;
 
-      // Extract server challenge (nonce)
-      const nonce = ntlmUtil.decodeChallengeMessage(sessionSetupResponse.body.buffer as Buffer);
+      // Extract the NTLM Type 2 challenge. Windows requires the Type 3 response
+      // to echo the negotiated flags and target info from this message.
+      const challenge = ntlmUtil.decodeChallengeMessage(
+        sessionSetupResponse.body.buffer as Buffer,
+      );
+      const authenticationMessage = ntlmUtil.createAuthenticationMessage(
+        options.username,
+        this.client.host,
+        options.domain,
+        challenge.serverChallenge,
+        options.password,
+        challenge.negotiateFlags,
+        options.forceNtlmVersion,
+        challenge.targetInfo,
+      );
       // Send authentication response with version preference
       const authResponse = await this.request(
         { type: PacketType.SessionSetup },
         {
-          buffer: ntlmUtil.encodeAuthenticationMessage(
-            options.username,
-            this.client.host,
-            options.domain,
-            nonce,
-            options.password,
-            0, // Let the util determine the flags based on server response
-            options.forceNtlmVersion
-          )
-        }
+          buffer: authenticationMessage.buffer,
+        },
       );
 
+      this.client.signingKey = authenticationMessage.sessionKey;
       this.authenticated = true;
       this.emit("authenticate", this);
     } catch (error) {
       // Clean way to handle sharing violation specifically
       if (error.header && error.header.status === 0xc0000043) {
-        throw new Error("Sharing violation error during authentication. The share may be in use by another process.");
+        throw new Error(
+          "Sharing violation error during authentication. The share may be in use by another process.",
+        );
       }
       throw error; // Rethrow other errors
     }
@@ -116,14 +137,16 @@ class Session extends EventEmitter {
   private registerTree(tree: Tree) {
     tree
       .once("connect", () => this.connectedTrees.push(tree))
-      .once("disconnect", () => this.connectedTrees.splice(this.connectedTrees.indexOf(tree), 1));
+      .once("disconnect", () =>
+        this.connectedTrees.splice(this.connectedTrees.indexOf(tree), 1),
+      );
   }
 
   async logoff() {
     if (!this.authenticated) return;
     this.authenticated = false;
 
-    await Promise.all(this.connectedTrees.map(x => x.disconnect()));
+    await Promise.all(this.connectedTrees.map((x) => x.disconnect()));
 
     await this.request({ type: PacketType.LogOff });
     delete this._id;

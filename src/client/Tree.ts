@@ -22,9 +22,7 @@ class Tree extends EventEmitter {
   openFiles: File[] = [];
   openDirectories: Directory[] = [];
 
-  constructor(
-    public session: Session
-  ) {
+  constructor(public session: Session) {
     super();
   }
 
@@ -33,10 +31,13 @@ class Tree extends EventEmitter {
     this.connecting = true;
 
     const buffer = Buffer.from(
-      util.toWindowsPath(`//${this.session.client.host}:${this.session.client.port}/${path}`),
-      "ucs2"
+      util.toWindowsPath(`//${this.session.client.host}/${path}`),
+      "ucs2",
     );
-    const response = await this.request({ type: PacketType.TreeConnect }, { buffer });
+    const response = await this.request(
+      { type: PacketType.TreeConnect },
+      { buffer },
+    );
     this._id = response.header.treeId;
 
     this.connecting = false;
@@ -50,8 +51,8 @@ class Tree extends EventEmitter {
     this.connected = false;
 
     await Promise.all([
-      ...this.openFiles.map(x => x.close()),
-      ...this.openDirectories.map(x => x.close())
+      ...this.openFiles.map((x) => x.close()),
+      ...this.openDirectories.map((x) => x.close()),
     ]);
 
     await this.request({ type: PacketType.TreeDisconnect });
@@ -80,7 +81,9 @@ class Tree extends EventEmitter {
     const directory = new Directory(this);
     this.registerDirectory(directory);
 
-    await directory.open(path, { desiredAccess: DirectoryAccess.MaximumAllowed });
+    await directory.open(path, {
+      desiredAccess: DirectoryAccess.MaximumAllowed,
+    });
     await directory.rename(newPath);
     await directory.close();
   }
@@ -89,7 +92,11 @@ class Tree extends EventEmitter {
     return await this.watchDirectory("", onChange, recursive);
   }
 
-  async watchDirectory(path: string = "/", onChange: (response: Response) => void, recursive?: boolean) {
+  async watchDirectory(
+    path: string = "/",
+    onChange: (response: Response) => void,
+    recursive?: boolean,
+  ) {
     const directory = new Directory(this);
     this.registerDirectory(directory);
 
@@ -153,7 +160,8 @@ class Tree extends EventEmitter {
   }
 
   async renameFile(path: string, newPath: string) {
-    const desiredAccess =  FilePipePrinterAccess.Delete |
+    const desiredAccess =
+      FilePipePrinterAccess.Delete |
       FilePipePrinterAccess.WriteAttributes |
       FilePipePrinterAccess.ReadAttributes |
       FilePipePrinterAccess.ReadControl;
@@ -189,22 +197,26 @@ class Tree extends EventEmitter {
   private registerFile(file: File) {
     file
       .once("open", () => this.openFiles.push(file))
-      .once("close", () => this.openFiles.splice(this.openFiles.indexOf(file), 1));
+      .once("close", () =>
+        this.openFiles.splice(this.openFiles.indexOf(file), 1),
+      );
   }
 
   private registerDirectory(directory: Directory) {
     directory
       .once("open", () => this.openDirectories.push(directory))
-      .once("close", () => this.openDirectories.splice(this.openDirectories.indexOf(directory), 1));
+      .once("close", () =>
+        this.openDirectories.splice(this.openDirectories.indexOf(directory), 1),
+      );
   }
 
   createRequest(header: Header = {}, body: any = {}) {
     return this.session.createRequest(
       {
         treeId: this._id,
-        ...header
+        ...header,
       },
-      body
+      body,
     );
   }
 
@@ -212,9 +224,9 @@ class Tree extends EventEmitter {
     return this.session.request(
       {
         treeId: this._id,
-        ...header
+        ...header,
       },
-      body
+      body,
     );
   }
 }
